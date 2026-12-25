@@ -85,3 +85,29 @@ jobs:
           name: playlist-to-mp3-macos-universal
           path: dist/playlist-to-mp3-universal
           if-no-files-found: error
+
+  release:
+    name: Release (Windows .exe)
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Rename assets
+        run: |
+          mv dist/playlist-to-mp3-x86_64-pc-windows-msvc.exe dist/SpotiDrop.exe
+          mv dist/playlist-to-mp3-aarch64-pc-windows-msvc.exe dist/SpotiDrop-arm64.exe
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/SpotiDrop.exe
+            dist/SpotiDrop-arm64.exe
+          generate_release_notes: true

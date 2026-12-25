@@ -1,5 +1,7 @@
 # SpotiDrop
 
+**Windows:** [**download the latest SpotiDrop.exe**](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop.exe) — one click, no build required.
+
 SpotiDrop is a small desktop app (Rust, single binary). Give it a **Spotify playlist
 URL** — or an [Exportify](https://exportify.net) **CSV export** — and it builds a
 clean audio folder: normalized file names, ID3v2 / Vorbis tags, embedded cover art
@@ -14,13 +16,15 @@ and a JSON run report.
 
 ## Availability
 
-| Platform | Status |
-| --- | --- |
-| **Windows** | ✅ Available — prebuilt `.exe` |
-| **macOS** | ⏳ Not released yet |
-| **Linux** | ⏳ Not released yet |
+| Platform | Status | Download |
+| --- | --- | --- |
+| **Windows** (x64) | ✅ Available | [SpotiDrop.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop.exe) |
+| **Windows** (ARM64) | ✅ Available | [SpotiDrop-arm64.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-arm64.exe) |
+| **macOS** | ⏳ Not released yet | — |
+| **Linux** | ⏳ Not released yet | — |
 
-You can always build from source on any platform (see [Build](#build)).
+The links above always point to the latest release, so a single click downloads the
+`.exe`. You can also build from source on any platform (see [Build](#build)).
 
 ## How it works
 
@@ -247,8 +251,9 @@ un dossier par playlist, des pistes nommées `01 - Artiste - Titre.ext` et un
 `report.json`. Licence GPL-3.0-or-later. Le crate et l'exécutable s'appellent
 `playlist-to-mp3`.
 
-Disponibilité : exécutable Windows `.exe` fourni ; macOS et Linux pas encore publiés
-(compilation depuis les sources possible).
+Disponibilité : l'exécutable Windows `.exe` est téléchargeable en un clic depuis la
+page **Releases** (voir le lien en haut du fichier) ; macOS et Linux pas encore
+publiés (compilation depuis les sources possible).
 
 L'usage est de votre responsabilité : respectez les lois applicables et les
 conditions d'utilisation des services que vous interrogez, sur des contenus que
