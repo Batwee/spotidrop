@@ -196,6 +196,12 @@ async fn run_shell(command: &str, timeout: Duration) -> Result<std::process::Out
     process.stdout(std::process::Stdio::piped());
     process.stderr(std::process::Stdio::piped());
 
+    // Les commandes de l'utilisateur profitent du `PATH` complété : une
+    // application lancée hors shell hérite d'un environnement minimal.
+    if let Some(path) = crate::provider::augmented_path() {
+        process.env("PATH", path);
+    }
+
     let output = tokio::time::timeout(timeout, process.output())
         .await
         .map_err(|_| Error::Provider {

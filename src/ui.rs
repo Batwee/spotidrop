@@ -62,6 +62,78 @@ const RED: Color32 = Color32::from_rgb(0xe8, 0x70, 0x64);
 /// comme entre les panneaux eux-mêmes.
 const SECTION_GAP: f32 = 10.0;
 
+/// Décalage vertical réservé à la barre de titre macOS.
+///
+/// Sur macOS la vue épouse toute la fenêtre (voir `configure_macos_window`) afin
+/// que la barre de titre affiche les pixels de l'interface : on réserve donc la
+/// hauteur des « feux tricolores » pour que le contenu ne passe pas dessous.
+/// Nul ailleurs, où la barre maison occupe déjà cette place.
+const TITLEBAR_INSET: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
+
+/// Marge supérieure supplémentaire du contenu des panneaux, appliquée sur
+/// toutes les plateformes pour que les premiers blocs (« SpotiDrop », « Pas
+/// encore de fichier CSV ? »…) ne collent pas à la barre de titre.
+const CONTENT_TOP_GAP: f32 = 3.0;
+
+/// Écartement des « feux tricolores » macOS depuis le coin supérieur gauche.
+///
+/// Par défaut, la barre de titre native les colle au coin (≈ 9 pt à gauche, ≈ 5 pt
+/// en haut), ce qui paraît trop serré. On les décale donc légèrement vers la
+/// droite ([`TRAFFIC_LIGHT_DX`]) et vers le bas ([`TRAFFIC_LIGHT_DY`]).
+///
+/// L'origine AppKit est en bas à gauche : « descendre » un contrôle signifie
+/// **diminuer** son `y`, d'où la valeur négative. Sans objet hors macOS.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_DX: f64 = 6.0;
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_DY: f64 = -6.0;
+
+/// Point en coordonnées AppKit (`NSPoint`/`CGPoint`), pour `setFrameOrigin:`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSPoint {
+    x: f64,
+    y: f64,
+}
+
+#[cfg(target_os = "macos")]
+// SAFETY: disposition mémoire identique à `CGPoint` (deux `double`).
+unsafe impl objc2::encode::Encode for NSPoint {
+    const ENCODING: objc2::encode::Encoding = objc2::encode::Encoding::Struct(
+        "CGPoint",
+        &[
+            <f64 as objc2::encode::Encode>::ENCODING,
+            <f64 as objc2::encode::Encode>::ENCODING,
+        ],
+    );
+}
+
+/// Rectangle en coordonnées AppKit (`NSRect`/`CGRect`), pour `frame`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+// SAFETY: disposition mémoire identique à `CGRect` (quatre `double`).
+unsafe impl objc2::encode::Encode for NSRect {
+    const ENCODING: objc2::encode::Encoding = objc2::encode::Encoding::Struct(
+        "CGRect",
+        &[
+            <f64 as objc2::encode::Encode>::ENCODING,
+            <f64 as objc2::encode::Encode>::ENCODING,
+            <f64 as objc2::encode::Encode>::ENCODING,
+            <f64 as objc2::encode::Encode>::ENCODING,
+        ],
+    );
+}
+
 /// Étapes affichées à côté de chaque piste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrackStage {
@@ -79,7 +151,10 @@ impl TrackStage {
             TrackStage::Waiting => "En attente",
             TrackStage::Searching => "Recherche yt-dlp",
             TrackStage::Downloading => "Téléchargement",
-            TrackStage::Done => "✓ Terminé",
+            // U+2714 « HEAVY CHECK MARK » : présent dans les polices embarquées
+            // d'egui, contrairement à U+2713 « ✓ » qui ne s'affiche pas sur
+            // macOS (glyphe absent → carré vide). Rendu identique partout.
+            TrackStage::Done => "✔ Terminé",
             TrackStage::Uncertain => "Incertain",
             TrackStage::Failed => "Échec",
         }
@@ -213,8 +288,6 @@ struct App {
     min_score: f32,
     accept_uncertain: bool,
 
-    /// Icône de l'application affichée dans l'en-tête de la barre latérale.
-    icon: Option<egui::TextureHandle>,
     /// Miniatures YouTube chargées, indexées par identifiant de vidéo.
     thumbnails: HashMap<String, egui::TextureHandle>,
     /// Identifiants de vidéos dont la miniature est déjà demandée.
@@ -254,21 +327,6 @@ impl App {
         } else {
             config.out_dir.clone()
         };
-        let icon = icon_rgba().map(|(width, height, rgba)| {
-            let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
-            // Sans mipmaps, une texture 1024×1024 réduite à ~38 px s'affiche
-            // crénelée et floue : les mipmaps garantissent un rendu net.
-            cc.egui_ctx.load_texture(
-                "spotidrop-icon",
-                image,
-                egui::TextureOptions {
-                    magnification: egui::TextureFilter::Linear,
-                    minification: egui::TextureFilter::Linear,
-                    wrap_mode: egui::TextureWrapMode::ClampToEdge,
-                    mipmap_mode: Some(egui::TextureFilter::Linear),
-                },
-            )
-        });
         let (sender, receiver) = mpsc::unbounded_channel();
 
         let mut app = Self {
@@ -286,7 +344,6 @@ impl App {
             embed_cover: config.embed_cover,
             min_score: config.min_match_score,
             accept_uncertain: config.accept_uncertain,
-            icon,
             thumbnails: HashMap::new(),
             thumbnail_requests: HashSet::new(),
             dropzone_hovered: false,
@@ -312,6 +369,10 @@ impl App {
                 app.error = Some(message);
             }
         }
+        // macOS : la fenêtre native existe déjà (créée par winit avant ce
+        // rappel) ; on aligne sa barre de titre sur le fond de l'application.
+        #[cfg(target_os = "macos")]
+        configure_macos_window();
         app
     }
 
@@ -621,35 +682,28 @@ impl App {
         self.rows.iter().filter(|row| row.selected)
     }
 
-    // ----- Barre de titre personnalisée -----------------------------------
+    // ----- Barre de titre personnalisée (Windows/Linux) -------------------
 
-    /// Barre de titre dessinée par l'application (la fenêtre est sans
-    /// décorations natives pour que le haut prenne la couleur de l'app).
+    /// Barre de titre dessinée par l'application.
     ///
-    /// Gère le déplacement (glisser), l'agrandissement (double-clic) et les
-    /// trois boutons système réduir / agrandir / fermer.
+    /// Employée uniquement là où la fenêtre est **sans** décorations natives
+    /// (Windows, Linux) : sur macOS, le système fournit sa propre barre de titre
+    /// (voir [`run`]). Gère le déplacement (glisser), l'agrandissement
+    /// (double-clic) et les trois boutons système réduire / agrandir / fermer.
     fn title_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let bar = ui.max_rect();
         let painter = ui.painter().clone();
 
-        // macOS place les boutons à gauche (« feux tricolores ») ; Windows et
-        // Linux les alignent à droite. Chaque bouton occupe une cellule de
+        // Boutons alignés à droite, dans l'ordre Windows : réduire, agrandir,
+        // puis **fermer tout à droite**. Chaque bouton occupe une cellule de
         // largeur fixe, qui seule définit la zone cliquable.
-        let macos = cfg!(target_os = "macos");
-        let cell = if macos { 28.0 } else { 46.0 };
-        let order = if macos {
-            // Ordre Apple : fermer, réduire, agrandir.
-            [WindowAction::Close, WindowAction::Minimize, WindowAction::Maximize]
-        } else {
-            // Ordre Windows : réduire, agrandir, puis **fermer tout à droite**.
-            [WindowAction::Minimize, WindowAction::Maximize, WindowAction::Close]
-        };
-
-        let left = if macos {
-            bar.left() + 6.0
-        } else {
-            bar.right() - cell * order.len() as f32
-        };
+        let cell = 46.0;
+        let order = [
+            WindowAction::Minimize,
+            WindowAction::Maximize,
+            WindowAction::Close,
+        ];
+        let left = bar.right() - cell * order.len() as f32;
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
         for (index, action) in order.iter().enumerate() {
@@ -661,25 +715,22 @@ impl App {
                 ui.interact(rect, ui.id().with(("window_button", index)), egui::Sense::click());
             let hovered = response.hovered();
 
-            if macos {
-                paint_traffic_light(&painter, rect, *action, hovered);
-            } else {
-                if hovered {
-                    let fill = if *action == WindowAction::Close {
-                        Color32::from_rgb(0xc4, 0x2b, 0x1c)
-                    } else {
-                        HIGHLIGHT
-                    };
-                    painter.rect_filled(rect, 0.0, fill);
-                }
-                paint_window_glyph(
-                    &painter,
-                    rect,
-                    *action,
-                    if hovered { WHITE } else { MUTED },
-                    maximized,
-                );
+            if hovered {
+                let fill = if *action == WindowAction::Close {
+                    Color32::from_rgb(0xc4, 0x2b, 0x1c)
+                } else {
+                    HIGHLIGHT
+                };
+                painter.rect_filled(rect, 0.0, fill);
             }
+            paint_window_glyph(
+                &painter,
+                rect,
+                *action,
+                if hovered { WHITE } else { MUTED },
+                maximized,
+            );
+
             if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
             }
@@ -696,18 +747,11 @@ impl App {
             }
         }
 
-        // Titre + zone de déplacement, du côté opposé aux boutons.
-        let title_rect = if macos {
-            egui::Rect::from_min_max(
-                egui::pos2(left + cell * order.len() as f32, bar.top()),
-                egui::pos2(bar.right(), bar.bottom()),
-            )
-        } else {
-            egui::Rect::from_min_max(
-                egui::pos2(bar.left(), bar.top()),
-                egui::pos2(left, bar.bottom()),
-            )
-        };
+        // Titre + zone de déplacement, à gauche des boutons.
+        let title_rect = egui::Rect::from_min_max(
+            egui::pos2(bar.left(), bar.top()),
+            egui::pos2(left, bar.bottom()),
+        );
         painter.text(
             egui::pos2(title_rect.left() + 12.0, title_rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -742,19 +786,8 @@ impl App {
     }
 
     fn brand_card(&mut self, ui: &mut egui::Ui) {
-        let icon = self.icon.clone();
         let frame = section_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
-                match &icon {
-                    Some(texture) => {
-                        ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                            texture.id(),
-                            egui::vec2(38.0, 38.0),
-                        )));
-                    }
-                    None => logo(ui, 38.0),
-                }
-                ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("SpotiDrop").size(21.0).strong().color(WHITE));
                     ui.label(
@@ -1417,12 +1450,22 @@ impl eframe::App for App {
         self.handle_dropped_files(ctx);
         self.drain(ctx);
 
-        // Barre de titre personnalisée : la fenêtre est sans décorations natives
-        // (voir `run`), le haut prend donc exactement la couleur de l'application.
-        egui::TopBottomPanel::top("title_bar")
-            .exact_height(34.0)
-            .frame(egui::Frame::none().fill(BASE))
-            .show(ctx, |ui| self.title_bar(ui, ctx));
+        // macOS : la barre de titre native réinitialise sa géométrie à chaque
+        // remise en page (redimensionnement…). On rapplique donc le léger écart
+        // des boutons et l'alignement du titre ; l'opération est idempotente
+        // (voir `sync_macos_titlebar`).
+        #[cfg(target_os = "macos")]
+        sync_macos_titlebar();
+
+        // macOS : le système fournit la barre de titre et les « feux tricolores »
+        // (voir `run`). La barre maison ne sert que là où la fenêtre est sans
+        // décorations natives (Windows/Linux).
+        if !cfg!(target_os = "macos") {
+            egui::TopBottomPanel::top("title_bar")
+                .exact_height(34.0)
+                .frame(egui::Frame::none().fill(BASE))
+                .show(ctx, |ui| self.title_bar(ui, ctx));
+        }
 
         // Barre inférieure pleine largeur : statut à gauche, action à droite.
         // Déclarée avant la barre latérale pour couvrir toute la largeur.
@@ -1447,7 +1490,7 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin {
                         left: SECTION_GAP,
                         right: SECTION_GAP / 2.0,
-                        top: SECTION_GAP,
+                        top: SECTION_GAP + TITLEBAR_INSET + CONTENT_TOP_GAP,
                         bottom: SECTION_GAP,
                     }),
             )
@@ -1460,15 +1503,17 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin {
                         left: SECTION_GAP / 2.0,
                         right: SECTION_GAP,
-                        top: SECTION_GAP,
+                        top: SECTION_GAP + TITLEBAR_INSET + CONTENT_TOP_GAP,
                         bottom: SECTION_GAP,
                     }),
             )
             .show(ctx, |ui| self.main_panel(ui, ctx));
 
         // Sans décorations natives, le redimensionnement du système disparaît :
-        // ces zones invisibles sur les bords le rétablissent.
-        resize_handles(ctx);
+        // ces zones invisibles sur les bords le rétablissent (Windows/Linux).
+        if !cfg!(target_os = "macos") {
+            resize_handles(ctx);
+        }
 
         self.show_toast(ctx);
         self.confirm_stop_modal(ctx);
@@ -1591,11 +1636,16 @@ pub fn run(initial: Cli) -> ExitCode {
         }
     };
 
+    // macOS : winit/eframe gèrent **nativement** les décorations de fenêtre —
+    // barre de titre, « feux tricolores », coins arrondis, ombre et survol
+    // conformes aux Human Interface Guidelines. On s'appuie donc sur le système
+    // et on ne dessine plus de barre de titre maison. Sur Windows/Linux, la
+    // fenêtre reste sans décorations natives et conserve la barre maison (rendu
+    // inchangé).
+    let native_decorations = cfg!(target_os = "macos");
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("SpotiDrop")
-        // Fenêtre sans décorations natives : le haut de la fenêtre prend alors
-        // exactement la couleur de l'application au lieu de celle de Windows.
-        .with_decorations(false)
+        .with_decorations(native_decorations)
         .with_inner_size([1180.0, 780.0])
         .with_min_inner_size([920.0, 620.0]);
     if let Some(icon) = load_app_icon() {
@@ -1619,6 +1669,293 @@ pub fn run(initial: Cli) -> ExitCode {
             eprintln!("Erreur d'interface : {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Récupère la fenêtre principale de l'application.
+///
+/// Sans effet hors macOS (cf. `cfg`).
+#[cfg(target_os = "macos")]
+unsafe fn macos_main_window() -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+
+    let app_class = AnyClass::get(c"NSApplication")?;
+    let app: *mut AnyObject = msg_send![app_class, sharedApplication];
+    if app.is_null() {
+        return None;
+    }
+    let windows: *mut AnyObject = msg_send![app, windows];
+    if windows.is_null() {
+        return None;
+    }
+    let count: usize = msg_send![windows, count];
+    if count == 0 {
+        return None;
+    }
+    let window: *mut AnyObject = msg_send![windows, objectAtIndex: 0_usize];
+    if window.is_null() {
+        return None;
+    }
+    Some(window)
+}
+
+/// Ajuste la barre de titre macOS : écarte les « feux tricolores » du coin
+/// supérieur gauche **et** aligne le titre sur eux.
+///
+/// Deux écueils symétriques : les boutons de contrôle collent au coin (≈ 9 pt à
+/// gauche, ≈ 5 pt en haut), et le titre reste, lui, centré sur la barre. Si l'on
+/// ne descend que les boutons, le titre paraît alors trop haut ; on applique donc
+/// le **même** décalage aux deux.
+///
+/// La géométrie d'origine est mémorisée une seule fois (premier appel, fenêtre
+/// déjà créée) ; on y ajoute ensuite toujours le même delta. Réappliquer des
+/// positions **absolues** — et non relatives — rend l'opération idempotente : on
+/// peut la rappeler à chaque image sans queue de dérive, y compris après une
+/// remise en page d'AppKit (redimensionnement, plein écran…) qui réinitialise la
+/// barre. Rien n'est modifié tant que l'écart reste sous un demi-point, ce qui
+/// évite tout redessin inutile.
+///
+/// Sans effet hors macOS (cf. `cfg`).
+#[cfg(target_os = "macos")]
+fn sync_macos_titlebar() {
+    use objc2::msg_send;
+    use std::sync::OnceLock;
+
+    /// Géométrie d'origine relevée une seule fois.
+    struct Base {
+        /// Origine de chaque bouton de contrôle (fermer, réduire, agrandir).
+        buttons: [(f64, f64); 3],
+        /// Ordonnée d'origine du titre, si le champ de texte a été trouvé.
+        title_y: Option<f64>,
+    }
+
+    static BASE: OnceLock<Base> = OnceLock::new();
+
+    // SAFETY: appels AppKit exécutés sur le fil principal (boucle d'événements
+    // de winit) où la fenêtre existe déjà ; chaque pointeur est vérifié.
+    unsafe {
+        let Some(window) = macos_main_window() else {
+            return;
+        };
+        let base = BASE.get_or_init(|| Base {
+            buttons: button_origins(window),
+            title_y: title_view(window).map(|view| {
+                let frame: NSRect = msg_send![view, frame];
+                frame.y
+            }),
+        });
+
+        // Boutons de contrôle : légèrement écartés du coin supérieur gauche.
+        for (index, (x, y)) in base.buttons.iter().copied().enumerate() {
+            let Some(button) = window_button(window, index) else {
+                continue;
+            };
+            move_view(
+                button,
+                NSPoint {
+                    x: x + TRAFFIC_LIGHT_DX,
+                    y: y + TRAFFIC_LIGHT_DY,
+                },
+            );
+        }
+
+        // Titre : même décalage vertical, pour rester centré sur les boutons.
+        if let (Some(title_y), Some(view)) = (base.title_y, title_view(window)) {
+            let frame: NSRect = msg_send![view, frame];
+            move_view(
+                view,
+                NSPoint {
+                    x: frame.x,
+                    y: title_y + TRAFFIC_LIGHT_DY,
+                },
+            );
+        }
+    }
+}
+
+/// Bouton standard de la fenêtre (`0` fermer, `1` réduire, `2` agrandir).
+#[cfg(target_os = "macos")]
+unsafe fn window_button(
+    window: *mut objc2::runtime::AnyObject,
+    index: usize,
+) -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    let button: *mut AnyObject = msg_send![window, standardWindowButton: index];
+    (!button.is_null()).then_some(button)
+}
+
+/// Origines d'origine des trois boutons de contrôle de la fenêtre.
+#[cfg(target_os = "macos")]
+unsafe fn button_origins(window: *mut objc2::runtime::AnyObject) -> [(f64, f64); 3] {
+    use objc2::msg_send;
+
+    let mut origins = [(0.0_f64, 0.0_f64); 3];
+    for (index, origin) in origins.iter_mut().enumerate() {
+        if let Some(button) = window_button(window, index) {
+            let frame: NSRect = msg_send![button, frame];
+            *origin = (frame.x, frame.y);
+        }
+    }
+    origins
+}
+
+/// Applique `origin` à la vue, sauf si elle y est déjà (à un demi-point près).
+#[cfg(target_os = "macos")]
+unsafe fn move_view(view: *mut objc2::runtime::AnyObject, origin: NSPoint) {
+    use objc2::msg_send;
+
+    let frame: NSRect = msg_send![view, frame];
+    if (frame.x - origin.x).abs() > 0.5 || (frame.y - origin.y).abs() > 0.5 {
+        let _: () = msg_send![view, setFrameOrigin: origin];
+    }
+}
+
+/// Retrouve le champ de texte affichant le titre dans la barre de titre native.
+///
+/// AppKit n'expose pas ce champ : on le cherche en parcourant la hiérarchie de
+/// vues depuis le cadre de thème, en comparant la valeur des champs de texte au
+/// titre de la fenêtre.
+#[cfg(target_os = "macos")]
+unsafe fn title_view(
+    window: *mut objc2::runtime::AnyObject,
+) -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+
+    let content: *mut AnyObject = msg_send![window, contentView];
+    if content.is_null() {
+        return None;
+    }
+    let theme: *mut AnyObject = msg_send![content, superview];
+    if theme.is_null() {
+        return None;
+    }
+    let title: *mut AnyObject = msg_send![window, title];
+    if title.is_null() {
+        return None;
+    }
+    let field_class = AnyClass::get(c"NSTextField")? as *const AnyClass;
+    find_title_view(theme, title, field_class, 0)
+}
+
+/// Parcours récursif de la hiérarchie à la recherche du champ du titre.
+#[cfg(target_os = "macos")]
+unsafe fn find_title_view(
+    node: *mut objc2::runtime::AnyObject,
+    title: *mut objc2::runtime::AnyObject,
+    field_class: *const objc2::runtime::AnyClass,
+    depth: u32,
+) -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    if node.is_null() || depth > 16 {
+        return None;
+    }
+    let is_field: bool = msg_send![node, isKindOfClass: field_class];
+    if is_field {
+        let value: *mut AnyObject = msg_send![node, stringValue];
+        if !value.is_null() {
+            let equal: bool = msg_send![value, isEqualToString: title];
+            if equal {
+                return Some(node);
+            }
+        }
+    }
+    let subviews: *mut AnyObject = msg_send![node, subviews];
+    if subviews.is_null() {
+        return None;
+    }
+    let count: usize = msg_send![subviews, count];
+    for index in 0..count {
+        let child: *mut AnyObject = msg_send![subviews, objectAtIndex: index];
+        if let Some(found) = find_title_view(child, title, field_class, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Fond et barre de titre natifs de la fenêtre macOS.
+///
+/// eframe/winit fournissent les décorations natives, mais la barre de titre
+/// dessine sa propre teinte, qui se détache du fond `BASE` (#0a0a0a) de
+/// l'application. On la rend donc transparente, on supprime son séparateur et on
+/// fait **épouser toute la fenêtre à la vue** : la barre affiche alors exactement
+/// les mêmes pixels que le reste de l'interface, sans aucune délimitation.
+/// L'apparence est forcée en sombre pour garder titre et « feux tricolores »
+/// lisibles. Le fond de fenêtre est réglé sur `BASE` par sécurité.
+///
+/// Sans effet sur Windows/Linux (cf. `cfg`).
+#[cfg(target_os = "macos")]
+fn configure_macos_window() {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+
+    // BASE (#0a0a0a) exprimé en composantes sRGB normalisées.
+    const BASE_SRGB: f64 = 0x0a as f64 / 255.0;
+    // NSWindowStyleMaskFullSizeContentView : la vue couvre aussi la barre de titre.
+    const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
+    // NSTitlebarSeparatorStyleNone : supprime le liseré sous la barre de titre.
+    const SEPARATOR_NONE: isize = 1;
+
+    // SAFETY: appels AppKit classiques, exécutés sur le fil principal (boucle
+    // d'événements de winit) où la fenêtre existe déjà. Chaque résultat est
+    // vérifié avant usage ; en cas d'absence on ne fait rien.
+    unsafe {
+        let Some(window) = macos_main_window() else {
+            return;
+        };
+
+        // La vue épouse toute la fenêtre : la barre de titre transparente laisse
+        // alors voir les pixels de l'interface, donc une teinte rigoureusement
+        // identique au fond.
+        let mask: usize = msg_send![window, styleMask];
+        let _: () = msg_send![window, setStyleMask: mask | FULL_SIZE_CONTENT_VIEW];
+        let _: () = msg_send![window, setTitlebarAppearsTransparent: true];
+        let _: () = msg_send![window, setTitlebarSeparatorStyle: SEPARATOR_NONE];
+
+        // Fond de fenêtre = couleur unique de l'application (visible si une zone
+        // échappait au rendu, entre autres sous les « feux tricolores »).
+        if let Some(color_class) = AnyClass::get(c"NSColor") {
+            let color: *mut AnyObject = msg_send![
+                color_class,
+                colorWithSRGBRed: BASE_SRGB,
+                green: BASE_SRGB,
+                blue: BASE_SRGB,
+                alpha: 1.0_f64
+            ];
+            if !color.is_null() {
+                let _: () = msg_send![window, setBackgroundColor: color];
+            }
+        }
+
+        // Apparence sombre : texte du titre et « feux tricolores » clairs, même
+        // si le thème du système est clair.
+        let (Some(appearance_class), Some(string_class)) = (
+            AnyClass::get(c"NSAppearance"),
+            AnyClass::get(c"NSString"),
+        ) else {
+            return;
+        };
+        let name: *mut AnyObject =
+            msg_send![string_class, stringWithUTF8String: c"NSAppearanceNameDarkAqua".as_ptr()];
+        if name.is_null() {
+            return;
+        }
+        let appearance: *mut AnyObject = msg_send![appearance_class, appearanceNamed: name];
+        if !appearance.is_null() {
+            let _: () = msg_send![window, setAppearance: appearance];
+        }
+
+        // Les « feux tricolores » natifs collent au coin supérieur gauche et le
+        // titre reste centré sur la barre : on écarte les uns et on aligne
+        // l'autre. La géométrie est réappliquée à chaque image (voir `update`)
+        // car AppKit la réinitialise lors des remises en page.
+        sync_macos_titlebar();
     }
 }
 
@@ -1654,7 +1991,7 @@ fn load_app_icon() -> Option<egui::IconData> {
     })
 }
 
-/// Ajoute une police système contenant les symboles de l'interface (`✓ ▶ ↻`)
+/// Ajoute une police système contenant les symboles de l'interface (`✔ ▶ ↻`)
 /// absents de la police par défaut d'egui — sans elle, ces glyphes s'affichent
 /// en carré.
 ///
@@ -1669,7 +2006,7 @@ fn load_app_icon() -> Option<egui::IconData> {
 fn install_symbol_font(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
-    // 1. Symboles généraux de l'interface (`✓ ▶ ↻`…), ajoutés **en repli** pour
+    // 1. Symboles généraux de l'interface (`✔ ▶ ↻`…), ajoutés **en repli** pour
     //    les caractères que la police d'egui ne couvre pas.
     const SYMBOL_CANDIDATES: &[&str] = &[
         "C:/Windows/Fonts/seguisym.ttf",
@@ -1886,81 +2223,6 @@ fn paint_window_glyph(
                 ],
                 stroke,
             );
-        }
-    }
-}
-
-/// Dessine un « feu tricolore » macOS : un cercle coloré qui révèle son symbole
-/// au survol, comme dans le système.
-fn paint_traffic_light(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    action: WindowAction,
-    hovered: bool,
-) {
-    let center = rect.center();
-    let radius = 6.0;
-    let fill = match action {
-        WindowAction::Close => Color32::from_rgb(0xff, 0x5f, 0x57),
-        WindowAction::Minimize => Color32::from_rgb(0xfe, 0xbc, 0x2e),
-        WindowAction::Maximize => Color32::from_rgb(0x28, 0xc8, 0x40),
-    };
-    painter.circle_filled(center, radius, fill);
-    painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::from_black_alpha(38)));
-
-    if !hovered {
-        return;
-    }
-    // Symbole sombre au centre, révélé au survol comme le fait macOS.
-    let ink = Color32::from_black_alpha(150);
-    let stroke = Stroke::new(1.0_f32, ink);
-    let half = 2.6;
-    match action {
-        WindowAction::Close => {
-            painter.line_segment(
-                [
-                    egui::pos2(center.x - half, center.y - half),
-                    egui::pos2(center.x + half, center.y + half),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(center.x - half, center.y + half),
-                    egui::pos2(center.x + half, center.y - half),
-                ],
-                stroke,
-            );
-        }
-        WindowAction::Minimize => {
-            painter.line_segment(
-                [
-                    egui::pos2(center.x - half, center.y),
-                    egui::pos2(center.x + half, center.y),
-                ],
-                stroke,
-            );
-        }
-        WindowAction::Maximize => {
-            // Deux triangles opposés, symbole plein écran de macOS.
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(center.x - half, center.y - half),
-                    egui::pos2(center.x - half, center.y + 1.0),
-                    egui::pos2(center.x + 1.0, center.y - half),
-                ],
-                ink,
-                Stroke::NONE,
-            ));
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(center.x + half, center.y + half),
-                    egui::pos2(center.x + half, center.y - 1.0),
-                    egui::pos2(center.x - 1.0, center.y + half),
-                ],
-                ink,
-                Stroke::NONE,
-            ));
         }
     }
 }
@@ -2263,39 +2525,6 @@ fn row_actions(
             ui.label(RichText::new("—").size(11.0).color(MUTED));
         }
     });
-}
-
-/// Logo : carré arrondi vert et flèche de téléchargement blanche.
-fn logo(ui: &mut egui::Ui, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, Rounding::same(size * 0.28), GREEN);
-    let center = rect.center();
-    let stroke = Stroke::new(size * 0.09, WHITE);
-    let top = center.y - size * 0.22;
-    let bottom = center.y + size * 0.20;
-    painter.line_segment(
-        [
-            egui::pos2(center.x, top),
-            egui::pos2(center.x, bottom),
-        ],
-        stroke,
-    );
-    let wing = size * 0.16;
-    painter.line_segment(
-        [
-            egui::pos2(center.x, bottom),
-            egui::pos2(center.x - wing, bottom - wing),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            egui::pos2(center.x, bottom),
-            egui::pos2(center.x + wing, bottom - wing),
-        ],
-        stroke,
-    );
 }
 
 /// Vignette d'album dégradée avec une note de musique.

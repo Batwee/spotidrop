@@ -10,7 +10,8 @@
 //! s'appuient sur un index local ou sur un outil externe configuré par
 //! l'utilisateur, et se contentent de *résoudre* et *copier* un fichier.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -130,6 +131,119 @@ impl ProviderRegistry {
             .find(|provider| provider.name() == name)
             .cloned()
     }
+}
+
+// --- Résolution des outils externes ----------------------------------------
+
+/// Dossiers conventionnels ajoutés à la recherche de binaires.
+///
+/// Une application graphique lancée par le Finder (macOS) ou un raccourci de
+/// bureau (Linux, Windows) hérite d'un `PATH` minimal, très différent de celui
+/// d'un shell : les outils installés par Homebrew, pipx, Winget ou dans
+/// `~/.local/bin` deviennent alors introuvables. On complète donc la recherche
+/// par ces emplacements, sans configuration propre à une machine.
+pub fn fallback_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+
+    // Un outil livré à côté de l'exécutable est trouvé même sans installation.
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(parent) = executable.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+
+    if let Some(home) = user_home() {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join("bin"));
+    }
+
+    #[cfg(target_os = "macos")]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/opt/homebrew/sbin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/opt/local/bin"),
+    ]);
+
+    #[cfg(target_os = "linux")]
+    dirs.extend([
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/snap/bin"),
+        PathBuf::from("/var/lib/flatpak/exports/bin"),
+    ]);
+
+    #[cfg(windows)]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(
+                PathBuf::from(local_app_data)
+                    .join("Microsoft")
+                    .join("WinGet")
+                    .join("Links"),
+            );
+        }
+        if let Some(home) = user_home() {
+            dirs.push(home.join("scoop").join("shims"));
+        }
+    }
+
+    dirs
+}
+
+/// Dossier personnel de l'utilisateur, toutes plateformes confondues.
+fn user_home() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf())
+}
+
+/// Dossiers parcourus : `PATH` courant puis emplacements conventionnels.
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    for dir in fallback_dirs() {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// `PATH` transmis aux processus enfants.
+///
+/// `yt-dlp` s'en sert pour retrouver `ffmpeg` et son runtime JavaScript : sans
+/// ce complément, une application lancée hors shell échouerait alors que les
+/// outils sont bien installés sur la machine.
+pub fn augmented_path() -> Option<OsString> {
+    std::env::join_paths(search_dirs()).ok()
+}
+
+/// Résout un nom de programme en chemin utilisable directement.
+///
+/// Un nom absolu ou relatif (contenant un séparateur) est pris tel quel ;
+/// sinon on parcourt le `PATH` complété. `None` signifie « introuvable » : à
+/// l'appelant de décider si c'est bloquant, et de conserver le nom d'origine
+/// pour laisser le système tenter sa propre résolution.
+pub fn resolve_program(program: &str) -> Option<PathBuf> {
+    let candidate = Path::new(program);
+    if candidate.is_absolute() || candidate.components().count() > 1 {
+        return candidate.is_file().then(|| candidate.to_path_buf());
+    }
+
+    // Sur Windows, un même outil peut être un `.exe`, un script `.cmd` ou `.bat`.
+    let extensions: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+
+    for dir in search_dirs() {
+        for extension in extensions {
+            let path = dir.join(format!("{program}{extension}"));
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 /// Construit la liste des providers activés par [`ProviderConfig`].
@@ -265,5 +379,38 @@ mod tests {
         assert!(registry.provider("local").is_some());
         assert!(registry.provider("absent").is_none());
         assert_eq!(registry.names(), vec!["local"]);
+    }
+
+    #[test]
+    fn resolves_program_from_explicit_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("p2m-outil-test");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+
+        assert_eq!(resolve_program(&tool.to_string_lossy()), Some(tool));
+    }
+
+    #[test]
+    fn unknown_program_is_not_resolved() {
+        assert!(resolve_program("p2m-outil-inexistant-xyz").is_none());
+    }
+
+    #[test]
+    fn augmented_path_covers_conventional_dirs() {
+        let path = augmented_path().expect("PATH constructible");
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+
+        // `~/.local/bin` reçoit les outils installés sans gestionnaire de
+        // paquets : il doit être proposé même absent du `PATH` du lanceur.
+        let local_bin = user_home().unwrap().join(".local").join("bin");
+        assert!(entries.contains(&local_bin), "entrées = {entries:?}");
+
+        // Le dossier de l'exécutable autorise une installation portable.
+        let executable_dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        assert!(entries.contains(&executable_dir), "entrées = {entries:?}");
     }
 }
