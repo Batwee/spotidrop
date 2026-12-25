@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+
+# Sorties générées par l'outil
+/out
+report.json
+
+# Systèmes
+.DS_Store
+Thumbs.db
