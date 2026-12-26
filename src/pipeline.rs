@@ -544,7 +544,7 @@ fn prefer_reliable_sources(track: &Track, mut candidates: Vec<AudioCandidate>) -
         let duration = u8::from(matcher::duration_consistent(track, candidate));
         channel * 2 + duration
     };
-    candidates.sort_by(|a, b| rank(b).cmp(&rank(a)));
+    candidates.sort_by_key(|a| std::cmp::Reverse(rank(a)));
     candidates
 }
 
@@ -785,7 +785,6 @@ mod tests {
                 artists: track.artists.clone(),
                 album: track.album.clone(),
                 score: 0.0,
-                bitrate_kbps: None,
                 official: self.official,
             }])
         }
@@ -803,7 +802,7 @@ mod tests {
             let mut data = Vec::new();
             for _ in 0..8 {
                 data.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-                data.extend(std::iter::repeat(0u8).take(413));
+                data.extend(std::iter::repeat_n(0u8, 413));
             }
             std::fs::write(destination, data).map_err(|error| Error::io(destination, error))
         }

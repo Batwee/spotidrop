@@ -467,7 +467,6 @@ fn candidate_from_json(
         provider: PROVIDER_NAME.to_string(),
         locator: locator.clone(),
         container: Some(container.to_string()),
-        bitrate_kbps: None,
         duration_ms,
         title: Some(title.to_string()),
         artists: extract_artists(value),

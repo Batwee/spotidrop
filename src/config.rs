@@ -213,14 +213,6 @@ impl ProviderConfig {
             },
         }
     }
-
-    pub fn has_external(&self) -> bool {
-        self.external_search_cmd.is_some() && self.external_fetch_cmd.is_some()
-    }
-
-    pub fn has_yt_dlp(&self) -> bool {
-        self.yt_dlp_binary.is_some()
-    }
 }
 
 /// Résout un chemin relatif fourni par l'utilisateur en chemin absolu.

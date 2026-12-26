@@ -70,10 +70,6 @@ impl ProviderRegistry {
         self.providers.is_empty()
     }
 
-    pub fn len(&self) -> usize {
-        self.providers.len()
-    }
-
     pub fn names(&self) -> Vec<&'static str> {
         self.providers.iter().map(|p| p.name()).collect()
     }
@@ -265,7 +261,7 @@ pub async fn registry_from_config(
     if let Some(binary) = &config.yt_dlp_binary {
         match YtDlpProvider::new(binary.clone(), format).await {
             Ok(provider) => registry = registry.register(Arc::new(provider)),
-            Err(error) if matches!(error, crate::error::Error::ProviderUnavailable(_)) => {
+            Err(crate::error::Error::ProviderUnavailable(_)) => {
                 tracing::debug!(
                     binary = binary.as_str(),
                     "yt-dlp introuvable, provider ignoré"

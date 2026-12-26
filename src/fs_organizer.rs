@@ -246,30 +246,6 @@ pub fn resolve_output_path(
         ))
 }
 
-/// Renvoie un chemin libre en suffixant ` (1)`, ` (2)`, … si nécessaire.
-pub fn unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
-    }
-    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "untitled".to_string());
-    let extension = path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-
-    for suffix in 1..1000 {
-        let candidate = parent.join(format!("{stem} ({suffix}){extension}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    path.to_path_buf()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,15 +426,6 @@ mod tests {
         };
         let path = resolve_output_path(dir.path(), "Ma Playlist", &t, &config, "mp3");
         assert!(path.ends_with(Path::new("Ma Playlist").join("Daft Punk").join("Album Test").join("02 - Daft Punk - Song.mp3")));
-    }
-
-    #[test]
-    fn unique_path_suffixes_existing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("01 - A - B.mp3");
-        std::fs::write(&first, b"x").unwrap();
-        let second = unique_path(&first);
-        assert_eq!(second.file_name().unwrap(), "01 - A - B (1).mp3");
     }
 
     #[test]

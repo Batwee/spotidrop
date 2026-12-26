@@ -164,8 +164,10 @@ impl From<LayoutArg> for FolderLayout {
 impl Cli {
     /// Traduit les options en configuration de pipeline (chemins absolus).
     pub fn to_config(&self) -> PipelineConfig {
-        let mut config = PipelineConfig::default();
-        config.out_dir = absolutize(self.out.clone().unwrap_or_else(|| PathBuf::from("out")));
+        let mut config = PipelineConfig {
+            out_dir: absolutize(self.out.clone().unwrap_or_else(|| PathBuf::from("out"))),
+            ..Default::default()
+        };
         if let Some(format) = self.format {
             config.format = format.into();
         }

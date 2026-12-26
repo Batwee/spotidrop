@@ -22,6 +22,9 @@ pub struct Track {
     pub release_date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
+    /// Native identifier of the track in its source (Spotify track id or
+    /// CSV track URI). Populated by the metadata readers and kept for
+    /// traceability/debugging; the download pipeline does not consume it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_id: Option<String>,
 }
@@ -67,7 +70,6 @@ pub struct AudioCandidate {
     pub locator: String,
     /// Conteneur déclaré (`mp3`, `flac`, …) si connu.
     pub container: Option<String>,
-    pub bitrate_kbps: Option<u32>,
     pub duration_ms: Option<u64>,
     pub title: Option<String>,
     pub artists: Vec<String>,

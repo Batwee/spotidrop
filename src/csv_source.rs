@@ -139,7 +139,7 @@ pub fn track_id_from_uri(uri: &str) -> Option<String> {
     (!id.is_empty() && id != uri.trim()).then(|| id.to_string())
 }
 
-fn field<'a>(record: &'a csv::StringRecord, index: Option<usize>) -> &'a str {
+fn field(record: &csv::StringRecord, index: Option<usize>) -> &str {
     index
         .and_then(|index| record.get(index))
         .unwrap_or("")

@@ -46,10 +46,6 @@ png = "0.17"
 # Décodage des miniatures YouTube (JPEG) affichées à côté de chaque son.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
-[build-dependencies]
-# Intégration de l'icône et des métadonnées dans l'exécutable Windows.
-winres = "0.1"
-
 [dev-dependencies]
 tempfile = "3"
 
@@ -61,3 +57,7 @@ strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
+
+[target.'cfg(windows)'.build-dependencies]
+# Intégration de l'icône et des métadonnées dans l'exécutable Windows.
+winres = "0.1"

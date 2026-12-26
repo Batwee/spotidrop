@@ -196,7 +196,7 @@ mod tests {
         let mut data = Vec::with_capacity(FRAME_SIZE * frames);
         for _ in 0..frames {
             data.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-            data.extend(std::iter::repeat(0u8).take(FRAME_SIZE - 4));
+            data.extend(std::iter::repeat_n(0u8, FRAME_SIZE - 4));
         }
         std::fs::write(path, data).expect("écriture du mp3 synthétique");
     }

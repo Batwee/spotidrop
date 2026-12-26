@@ -159,7 +159,6 @@ pub fn parse_search_output(stdout: &str) -> Vec<AudioCandidate> {
                 container: Path::new(locator)
                     .extension()
                     .map(|ext| ext.to_string_lossy().to_ascii_lowercase()),
-                bitrate_kbps: None,
                 duration_ms: parse_duration_ms(duration),
                 title: Some(title.to_string()),
                 artists: if artist.is_empty() {
