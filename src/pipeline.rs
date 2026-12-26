@@ -439,6 +439,14 @@ async fn process_track(
             low_bitrate_only = true;
             continue;
         }
+        // Le format visé est contractuel : un conteneur différent (ex. `webm`
+        // issu d'un flux brut non converti) est refusé plutôt que renommé, afin
+        // de ne jamais publier autre chose que le format demandé. `Original`
+        // accepte, lui, n'importe quel conteneur.
+        if !inner.config.format.accepts(Some(&actual)) {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            continue;
+        }
         // L'extension finale suit le conteneur réel (ex. m4a si ffmpeg a été
         // contourné) afin que le taggage choisisse le bon type de tags.
         let destination = if actual == extension {

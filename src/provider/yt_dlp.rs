@@ -58,6 +58,14 @@ const SUFFICIENT_SCORE: f32 = 0.72;
 #[derive(Debug, Clone)]
 pub struct YtDlpProvider {
     binary: String,
+    /// Chemin absolu de `ffmpeg`, résolu une fois pour toutes.
+    ///
+    /// Il est transmis à `yt-dlp` via `--ffmpeg-location` afin que le
+    /// ré-encodage ne dépende pas du `PATH` hérité par le processus enfant :
+    /// une application graphique lancée hors shell (Finder sur macOS) ne voit
+    /// pas les dossiers d'installation habituels, et `yt-dlp` échouerait alors
+    /// à convertir le flux brut en MP3.
+    ffmpeg: Option<String>,
     format: OutputFormat,
     search_results: usize,
 }
@@ -74,6 +82,8 @@ impl YtDlpProvider {
             binary: crate::provider::resolve_program(&requested)
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or(requested),
+            ffmpeg: crate::provider::resolve_program("ffmpeg")
+                .map(|path| path.to_string_lossy().into_owned()),
             format,
             search_results: DEFAULT_SEARCH_RESULTS,
         };
@@ -246,6 +256,16 @@ impl AudioSourceProvider for YtDlpProvider {
                 .map_err(|error| Error::io(parent, error))?;
         }
 
+        // Sans `ffmpeg`, la conversion vers le format visé est impossible : on
+        // refuse explicitement plutôt que de publier un flux brut dont le
+        // conteneur (webm/opus) ne correspond pas au MP3 attendu.
+        let Some(ffmpeg) = self.ffmpeg.as_deref() else {
+            return Err(Error::Provider {
+                provider: PROVIDER_NAME.to_string(),
+                detail: "ffmpeg est introuvable : le ré-encodage audio est requis".to_string(),
+            });
+        };
+
         let destination = destination.to_string_lossy().to_string();
         let format = self.audio_format();
         // Le MP3 est forcé à 320 kbit/s (débit cible de l'application) ; les
@@ -264,89 +284,61 @@ impl AudioSourceProvider for YtDlpProvider {
             format,
             "--audio-quality",
             quality,
+            // `ffmpeg` est désigné explicitement : la conversion ne doit pas
+            // dépendre de la résolution `PATH` du processus enfant.
+            "--ffmpeg-location",
+            ffmpeg,
             "--output",
             destination.as_str(),
             candidate.locator.as_str(),
         ];
 
-        let output = run(&self.binary, &args, FETCH_TIMEOUT).await;
-        let converted = matches!(
-            &output,
-            Ok(output) if output.status.success() && Path::new(&destination).exists()
-        );
-        if converted {
-            return Ok(());
-        }
+        let output = match run(&self.binary, &args, FETCH_TIMEOUT).await {
+            Ok(output) => output,
+            Err(error) => {
+                remove_outputs(Path::new(&destination)).await;
+                return Err(error);
+            }
+        };
 
-        // Repli : l'extraction/conversion via ffmpeg a échoué (ffmpeg absent ou
-        // format refusé). On récupère alors le flux audio **brut**, sans aucun
-        // post-traitement ; le conteneur natif (m4a/opus/webm) sera détecté en
-        // aval par le pipeline, qui ajustera l'extension et le taggage.
-        let _ = tokio::fs::remove_file(&destination).await;
-        self.fetch_raw(candidate, Path::new(&destination)).await
-    }
-}
-
-impl YtDlpProvider {
-    /// Repli **sans post-traitement** : récupère le meilleur flux audio brut.
-    ///
-    /// Aucune conversion n'est demandée à yt-dlp (donc aucun besoin de ffmpeg) :
-    /// le fichier garde son conteneur d'origine. Le template `%(ext)s` laisse
-    /// yt-dlp choisir l'extension ; le fichier obtenu est ensuite renommé vers
-    /// `destination` pour que le pipeline le retrouve au chemin attendu.
-    async fn fetch_raw(&self, candidate: &AudioCandidate, destination: &Path) -> Result<()> {
-        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-        let stem = destination
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_else(|| "audio".to_string());
-        let template = parent
-            .join(format!("{stem}.%(ext)s"))
-            .to_string_lossy()
-            .to_string();
-
-        let args = [
-            "--no-playlist",
-            "--no-warnings",
-            "--force-overwrites",
-            "--format",
-            "bestaudio",
-            "--output",
-            template.as_str(),
-            candidate.locator.as_str(),
-        ];
-        let output = run(&self.binary, &args, FETCH_TIMEOUT).await?;
-        if !output.status.success() {
+        // Succès seulement si l'extraction a produit **le fichier au format
+        // demandé** au chemin attendu. Tout autre cas (ffmpeg absent, format
+        // refusé, post-traitement en échec) renvoie une erreur : le pipeline
+        // essaiera la source suivante au lieu de conserver le flux brut.
+        if !(output.status.success() && Path::new(&destination).exists()) {
+            remove_outputs(Path::new(&destination)).await;
             return Err(Error::ExternalCommand {
-                command: format!("{} (repli) {}", self.binary, candidate.locator),
+                command: format!("{} (extraction {format}) {}", self.binary, candidate.locator),
                 code: output.status.code().unwrap_or(-1),
             });
         }
+        Ok(())
+    }
+}
 
-        // Retrouve le fichier écrit (extension choisie par yt-dlp) puis le
-        // ramène au chemin attendu par le pipeline.
-        let prefix = format!("{stem}.");
-        let produced = std::fs::read_dir(parent)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| {
-                path.is_file()
-                    && path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
-            });
-        let Some(produced) = produced else {
-            return Err(Error::Provider {
-                provider: PROVIDER_NAME.to_string(),
-                detail: format!("aucune sortie produite vers {}", destination.display()),
-            });
-        };
-        tokio::fs::rename(&produced, destination)
-            .await
-            .map_err(|error| Error::io(destination, error))
+/// Supprime la sortie attendue **et** les résidus produits sous le même
+/// préfixe par `yt-dlp`.
+///
+/// Pendant une conversion, `yt-dlp` écrit d'abord le flux téléchargé avec son
+/// conteneur d'origine (`<stem>.webm`) avant de le ré-encoder en
+/// `<stem>.mp3` : en cas d'échec, ce fichier intermédiaire doit être nettoyé
+/// pour ne jamais laisser un `.webm` à côté du résultat final.
+async fn remove_outputs(destination: &Path) {
+    let _ = tokio::fs::remove_file(destination).await;
+    let Some(parent) = destination.parent() else {
+        return;
+    };
+    let Some(stem) = destination.file_stem().map(|stem| stem.to_string_lossy().to_string()) else {
+        return;
+    };
+    let prefix = format!("{stem}.");
+    let Ok(mut entries) = tokio::fs::read_dir(parent).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
     }
 }
 
