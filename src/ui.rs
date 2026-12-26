@@ -798,7 +798,7 @@ impl App {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, "v0.5", GREEN);
+                    badge(ui, concat!("v", env!("CARGO_PKG_VERSION")), GREEN);
                 });
             });
         });
