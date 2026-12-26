@@ -79,11 +79,56 @@ jobs:
           chmod +x dist/playlist-to-mp3-universal
           lipo -info dist/playlist-to-mp3-universal
 
+      - name: Build .app bundle
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          APP="dist/SpotiDrop.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp dist/playlist-to-mp3-universal "$APP/Contents/MacOS/SpotiDrop"
+          chmod +x "$APP/Contents/MacOS/SpotiDrop"
+          cp assets/icon.icns "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>SpotiDrop</string>
+            <key>CFBundleDisplayName</key>
+            <string>SpotiDrop</string>
+            <key>CFBundleExecutable</key>
+            <string>SpotiDrop</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.batwee.spotidrop</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>11.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSApplicationCategoryType</key>
+            <string>public.app-category.utilities</string>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - "$APP"
+
+      - name: Zip .app
+        run: |
+          cd dist
+          zip -r --symlinks SpotiDrop-macos-universal.zip SpotiDrop.app
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: playlist-to-mp3-macos-universal
-          path: dist/playlist-to-mp3-universal
+          path: dist/SpotiDrop-macos-universal.zip
           if-no-files-found: error
 
   release:
@@ -103,8 +148,6 @@ jobs:
         run: |
           mv dist/playlist-to-mp3-x86_64-pc-windows-msvc.exe dist/SpotiDrop.exe
           mv dist/playlist-to-mp3-aarch64-pc-windows-msvc.exe dist/SpotiDrop-arm64.exe
-          mv dist/playlist-to-mp3-universal dist/SpotiDrop-macos-universal
-          chmod +x dist/SpotiDrop-macos-universal
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -112,5 +155,5 @@ jobs:
           files: |
             dist/SpotiDrop.exe
             dist/SpotiDrop-arm64.exe
-            dist/SpotiDrop-macos-universal
+            dist/SpotiDrop-macos-universal.zip
           generate_release_notes: true

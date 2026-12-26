@@ -20,13 +20,16 @@ and a JSON run report.
 | --- | --- | --- |
 | **Windows** (x64) | ✅ Available | [SpotiDrop.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop.exe) |
 | **Windows** (ARM64) | ✅ Available | [SpotiDrop-arm64.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-arm64.exe) |
-| **macOS** (Apple Silicon) | ✅ Available | [SpotiDrop-macos-universal](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-macos-universal) |
+| **macOS** (Apple Silicon) | ✅ Available | [SpotiDrop-macos-universal.zip](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-macos-universal.zip) |
 | **Linux** | ⏳ Not released yet | — |
 
 The links above always point to the latest release, so a single click downloads the
 right build for your platform. The macOS build is a universal binary (Apple Silicon
-+ Intel), but only **Apple Silicon** is confirmed — **Intel is not confirmed**. You
-can also build from source on any platform (see [Build](#build)).
++ Intel), but only **Apple Silicon** is confirmed — **Intel is not confirmed**. The
+macOS download is a `.zip` containing **SpotiDrop.app**: unzip it and drag the app
+into *Applications*. The app is not notarized, so on first launch **right-click →
+Open** to get past Gatekeeper. You can also build from source on any platform (see
+[Build](#build)).
 
 ## How it works
 
