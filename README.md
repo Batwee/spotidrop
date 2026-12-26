@@ -20,11 +20,13 @@ and a JSON run report.
 | --- | --- | --- |
 | **Windows** (x64) | ✅ Available | [SpotiDrop.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop.exe) |
 | **Windows** (ARM64) | ✅ Available | [SpotiDrop-arm64.exe](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-arm64.exe) |
-| **macOS** | ⏳ Not released yet | — |
+| **macOS** (Apple Silicon) | ✅ Available | [SpotiDrop-macos-universal](https://github.com/Batwee/spotidrop/releases/latest/download/SpotiDrop-macos-universal) |
 | **Linux** | ⏳ Not released yet | — |
 
 The links above always point to the latest release, so a single click downloads the
-`.exe`. You can also build from source on any platform (see [Build](#build)).
+right build for your platform. The macOS build is a universal binary (Apple Silicon
++ Intel), but only **Apple Silicon** is confirmed — **Intel is not confirmed**. You
+can also build from source on any platform (see [Build](#build)).
 
 ## How it works
 
@@ -251,9 +253,10 @@ un dossier par playlist, des pistes nommées `01 - Artiste - Titre.ext` et un
 `report.json`. Licence GPL-3.0-or-later. Le crate et l'exécutable s'appellent
 `playlist-to-mp3`.
 
-Disponibilité : l'exécutable Windows `.exe` est téléchargeable en un clic depuis la
-page **Releases** (voir le lien en haut du fichier) ; macOS et Linux pas encore
-publiés (compilation depuis les sources possible).
+Disponibilité : les exécutables Windows `.exe` et macOS (Apple Silicon) sont
+téléchargeables en un clic depuis la page **Releases** (voir le tableau
+« Availability ») ; **Apple Silicon** est confirmé, **Intel** non confirmé ; Linux
+pas encore publié (compilation depuis les sources possible).
 
 L'usage est de votre responsabilité : respectez les lois applicables et les
 conditions d'utilisation des services que vous interrogez, sur des contenus que
