@@ -27,9 +27,10 @@ The links above always point to the latest release, so a single click downloads 
 right build for your platform. The macOS build is a universal binary (Apple Silicon
 + Intel), but only **Apple Silicon** is confirmed — **Intel is not confirmed**. The
 macOS download is a `.zip` containing **SpotiDrop.app**: unzip it and drag the app
-into *Applications*. The app is not notarized, so on first launch **right-click →
-Open** to get past Gatekeeper. You can also build from source on any platform (see
-[Build](#build)).
+into *Applications*. The app is not notarized, so macOS blocks the first launch: try
+to open it, click **Done** on the warning, then go to **System Settings → Privacy &
+Security**, scroll all the way down and click **Open Anyway**. You can also build
+from source on any platform (see [Build](#build)).
 
 ## How it works
 
